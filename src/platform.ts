@@ -48,11 +48,19 @@ export class NZBGetPlatform implements DynamicPlatformPlugin {
   }
 
   discoverDevices() {
+    const restored = new Map<string, PlatformAccessory>();
+    for (const accessory of this.accessories) {
+      const uuid = accessory.UUID;
+      if (!restored.has(uuid)) {
+        restored.set(uuid, accessory);
+      }
+    }
+
+    const configuredUUIDs = new Set<string>();
     for (const config of this.config.instances ?? []) {
       const uuid = this.api.hap.uuid.generate(config.id);
-      const existingAccessory = this.accessories.find(
-        (accessory) => accessory.UUID === uuid
-      );
+      configuredUUIDs.add(uuid);
+      const existingAccessory = restored.get(uuid);
 
       if (existingAccessory) {
         // the accessory already exists
@@ -81,11 +89,7 @@ export class NZBGetPlatform implements DynamicPlatformPlugin {
 
     // remove any accessories that are no longer present
     this.accessories.forEach((accessory) => {
-      if (
-        !this.config.instances?.find(
-          (config) => accessory.UUID === this.api.hap.uuid.generate(config.id)
-        )
-      ) {
+      if (!configuredUUIDs.has(accessory.UUID)) {
         this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [
           accessory,
         ]);
