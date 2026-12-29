@@ -25,6 +25,17 @@ export class NZBGetPlatformAccessory {
     return request;
   }
 
+  private async setCommand(send: () => Promise<boolean>): Promise<void> {
+    this.statusRequest = undefined;
+    try {
+      if (await send()) return;
+    } catch {
+      // Transport errors can contain the authenticated RPC URL.
+    }
+    const { HapStatusError, HAPStatus } = this.platform.api.hap;
+    throw new HapStatusError(HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+
   constructor(
     private readonly platform: NZBGetPlatform,
     private readonly accessory: PlatformAccessory,
@@ -68,13 +79,10 @@ export class NZBGetPlatformAccessory {
     );
     Download.getCharacteristic(this.platform.Characteristic.On)
       .onSet((value: CharacteristicValue) => {
-        this.statusRequest = undefined;
         this.platform.log.debug("Setting Download to", value);
-        if (value) {
-          this.ng.resumedownload();
-        } else {
-          this.ng.pausedownload();
-        }
+        return this.setCommand(() =>
+          value ? this.ng.resumedownload() : this.ng.pausedownload()
+        );
       })
       .onGet(() => this.getStatus().then((status) => !status.DownloadPaused));
 
@@ -99,13 +107,10 @@ export class NZBGetPlatformAccessory {
 
     PostProcessing.getCharacteristic(this.platform.Characteristic.On)
       .onSet((value: CharacteristicValue) => {
-        this.statusRequest = undefined;
         this.platform.log.debug("Setting Post Processing to", value);
-        if (value) {
-          this.ng.resumepost();
-        } else {
-          this.ng.pausepost();
-        }
+        return this.setCommand(() =>
+          value ? this.ng.resumepost() : this.ng.pausepost()
+        );
       })
       .onGet(() => this.getStatus().then((status) => !status.PostPaused));
 
@@ -127,19 +132,19 @@ export class NZBGetPlatformAccessory {
     );
     SpeedLimit.getCharacteristic(this.platform.Characteristic.On)
       .onSet((value: CharacteristicValue) => {
-        this.statusRequest = undefined;
         this.platform.log.debug("Setting Speed Limit (on/off) to", value);
-        this.ng.rate(value ? 100 : 0);
+        return this.setCommand(() => this.ng.rate(value ? 100 : 0));
       })
       .onGet(() =>
         this.getStatus().then((status) => status.DownloadLimit !== 0)
       );
     SpeedLimit.getCharacteristic(this.platform.Characteristic.RotationSpeed)
       .onSet((value: CharacteristicValue) => {
-        this.statusRequest = undefined;
         this.platform.log.debug("Setting Speed Limit to", value);
         if (typeof value !== "number") throw new Error();
-        this.ng.rate(Math.floor(value * this.config.rateMultiplier));
+        return this.setCommand(() =>
+          this.ng.rate(Math.floor(value * this.config.rateMultiplier))
+        );
       })
       .onGet(() =>
         this.getStatus().then((status) => {
@@ -157,13 +162,10 @@ export class NZBGetPlatformAccessory {
     Scan.setCharacteristic(this.platform.Characteristic.ConfiguredName, "Scan");
     Scan.getCharacteristic(this.platform.Characteristic.On)
       .onSet((value: CharacteristicValue) => {
-        this.statusRequest = undefined;
         this.platform.log.debug("Setting Scan to", value);
-        if (value) {
-          this.ng.resumescan();
-        } else {
-          this.ng.pausescan();
-        }
+        return this.setCommand(() =>
+          value ? this.ng.resumescan() : this.ng.pausescan()
+        );
       })
       .onGet(() => this.getStatus().then((status) => !status.ScanPaused));
   }
