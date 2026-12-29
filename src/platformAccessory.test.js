@@ -2,12 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NZBGetPlatformAccessory } from "../dist/platformAccessory.js";
 
+class HapStatusError extends Error {
+  constructor(status) {
+    super();
+    this.hapStatus = status;
+  }
+}
+
 function controls(client) {
   const handlers = {};
   const platform = {
     Service: { AccessoryInformation: "Info" },
     Characteristic: { On: "On", RotationSpeed: "RotationSpeed" },
     log: { debug() {} },
+    api: { hap: { HapStatusError, HAPStatus: { SERVICE_COMMUNICATION_FAILURE: -70402 } } },
   };
   const accessory = {
     getService(name) {
@@ -59,12 +67,13 @@ test("a write ends the read batch even before the next microtask", async () => {
   let paused = true;
   const download = controls({
     async status() { return { DownloadPaused: paused }; },
-    resumedownload() { paused = false; },
+    async resumedownload() { paused = false; return true; },
   })["Download.On"];
 
   const before = download.get();
-  download.set(true);
+  const write = download.set(true);
   assert.deepEqual(await Promise.all([before, download.get()]), [false, true]);
+  await write;
 });
 
 test("a stalled or rejected request cannot block later batches", async () => {
@@ -85,3 +94,41 @@ test("a stalled or rejected request cannot block later batches", async () => {
   assert.equal(await next, true);
   assert.equal(calls, 2);
 });
+
+const commands = [
+  ["Download.On", false, "pausedownload", []],
+  ["Download.On", true, "resumedownload", []],
+  ["Post Processing.On", false, "pausepost", []],
+  ["Post Processing.On", true, "resumepost", []],
+  ["Scan.On", false, "pausescan", []],
+  ["Scan.On", true, "resumescan", []],
+  ["Speed Limit.On", false, "rate", [0]],
+  ["Speed Limit.On", true, "rate", [100]],
+  ["Speed Limit.RotationSpeed", 0, "rate", [0]],
+  ["Speed Limit.RotationSpeed", 12.75, "rate", [25]],
+];
+
+for (const [key, value, method, args] of commands) {
+  test(key + " awaits " + method + " for " + value, async () => {
+    let finish;
+    const calls = [];
+    const client = {
+      [method](...params) {
+        calls.push(params);
+        return new Promise(resolve => { finish = resolve; });
+      },
+    };
+    const handler = controls(client)[key];
+    const pending = handler.set(value);
+    assert.deepEqual(calls, [args]);
+    assert.equal(await Promise.race([pending, Promise.resolve("pending")]), "pending");
+    finish(true);
+    assert.equal(await pending, undefined);
+
+    const failure = { name: "Error", hapStatus: -70402 };
+    client[method] = async () => false;
+    await assert.rejects(handler.set(value), failure);
+    client[method] = async () => { throw new Error("offline"); };
+    await assert.rejects(handler.set(value), failure);
+  });
+}
